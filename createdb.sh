@@ -1,22 +1,41 @@
 #!/bin/bash
+# Creates a database and a user that can access only that database:
+#   ./createdb.sh <database name> <user name> <password>
+#
+# Environment:
+#   MYSQL       mysql client command (default: mysql)
+#   MYSQL_HOST  host part of the account (default: %, i.e. any host)
 
-# This script creates a database like so:
-# ./createdb [database name] [user name] [database password]
+set -euo pipefail
 
-BTICK='`' # So that we don't accidentally escape our code...
-EXPECTED_ARGS=3
-E_BADARGS=65
-MYSQL=`which mysql`
-
-Q1="CREATE DATABASE IF NOT EXISTS ${BTICK}$1${BTICK};"
-Q2="GRANT ALL ON ${BTICK}$1${BTICK}.* TO '$2'@'%' IDENTIFIED BY '$3';"
-Q3="FLUSH PRIVILEGES;"
-SQL="${Q1}${Q2}${Q3}"
-
-if [ $# -ne $EXPECTED_ARGS ]
-then
-  echo "Usage: $0 dbname dbuser dbpass"
-  exit $E_BADARGS
+if [ $# -ne 3 ]; then
+  echo "Usage: $0 dbname dbuser dbpass" >&2
+  exit 65
 fi
 
-$MYSQL -e "$SQL"
+db=$1
+user=$2
+pass=$3
+host=${MYSQL_HOST:-%}
+
+# Names go into SQL as identifiers, so only allow safe characters.
+valid='^[A-Za-z0-9_]{1,32}$'
+if ! [[ $db =~ $valid ]] || ! [[ $user =~ $valid ]]; then
+  echo "$0: database and user names may contain only letters, digits and _ (max 32)" >&2
+  exit 65
+fi
+
+# Escape the password and host for a single-quoted SQL string.
+sql_quote() {
+  local s=${1//\\/\\\\} q="'"
+  printf '%s' "${s//$q/$q$q}"
+}
+pass_q=$(sql_quote "$pass")
+host_q=$(sql_quote "$host")
+
+# SQL is sent on stdin so the password never appears in the process list.
+${MYSQL:-mysql} <<SQL
+CREATE DATABASE IF NOT EXISTS \`$db\`;
+CREATE USER IF NOT EXISTS '$user'@'$host_q' IDENTIFIED BY '$pass_q';
+GRANT ALL ON \`$db\`.* TO '$user'@'$host_q';
+SQL

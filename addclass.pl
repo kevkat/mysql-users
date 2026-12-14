@@ -1,21 +1,49 @@
 #!/usr/bin/perl
+# Creates a database and user for every username in a class list
+# (one username per line), each with its own random password:
+#   ./addclass.pl class_list > passwords.tsv
+#
+# Prints "username<TAB>password" for each account created, so the
+# passwords can be handed out. ./createdb.sh can be used on its own
+# for one-off accounts.
 
-# This script takes input from a list file with usernames separated by carriage returns.
-# Each line will invoke crearedb, another script, to create a database and user matching
-# the username in the file.
-# e.g.: ./addclass my_class_list
-# ./createdb can be used separately for one-off user adds
+use strict;
+use warnings;
+use FindBin qw($Bin);
 
-$password = 'smgdatabase'; # everyone gets the same default password, smgdatabase
+die "usage: ./addclass.pl listfile > passwords.tsv\n" unless @ARGV;
 
-if (@ARGV) { # While the file has lines, iterate through the while loop
-  while (<>) {
-    chomp; # Cleans up trailing whitespace and line break characters
-    system("sh createdb $_ $_ $password"); # Passes this stuff to the command line
+sub random_password {
+  my $len = shift // 16;
+  my @chars = ('A'..'Z', 'a'..'z', '0'..'9');
+  open(my $rand, '<:raw', '/dev/urandom') or die "cannot read /dev/urandom: $!\n";
+  my $password = '';
+  while (length $password < $len) {
+    read($rand, my $byte, 1) == 1 or die "short read from /dev/urandom\n";
+    my $n = ord $byte;
+    next if $n >= 248;    # 248 = 4 * 62; skip to avoid modulo bias
+    $password .= $chars[$n % @chars];
+  }
+  close $rand;
+  return $password;
+}
+
+my $failed = 0;
+while (my $user = <>) {
+  $user =~ s/^\s+|\s+$//g;    # trim whitespace and CR/LF
+  next if $user eq '';
+  unless ($user =~ /^[A-Za-z0-9_]{1,32}$/) {
+    warn "skipping invalid username: $user\n";
+    $failed++;
+    next;
+  }
+  my $password = random_password();
+  # List form of system() runs the script directly, without a shell.
+  if (system("$Bin/createdb.sh", $user, $user, $password) == 0) {
+    print "$user\t$password\n";
+  } else {
+    warn "failed to create database/user for $user\n";
+    $failed++;
   }
 }
-
-# The script needs an argument to be run, otherwise it prints syntax information
-else { 
-  print STDERR "usage: ./addclass listfile\n";
-}
+exit($failed ? 1 : 0);
